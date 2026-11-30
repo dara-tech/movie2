@@ -100,6 +100,7 @@ const userActivitySchema = new mongoose.Schema(
 );
 
 userActivitySchema.index({ createdAt: -1 });
+userActivitySchema.index({ createdAt: 1 }, { expireAfterSeconds: 14 * 24 * 60 * 60 }); // Auto-expire activities older than 14 days to prevent storage quota exhaustion
 userActivitySchema.index({ sessionId: 1, createdAt: -1 });
 userActivitySchema.index({ user: 1, createdAt: -1 });
 userActivitySchema.index({ eventType: 1, createdAt: -1 });

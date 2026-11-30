@@ -1165,51 +1165,62 @@ class AutoSyncService {
 
       // Search helper for Cinema / Popular Movies
       const findMovieCandidate = async () => {
-        const movieFilter = {
+        // Priority 1: Unposted recent / high-popularity cinema movie
+        let item = await Movie.findOne({
           posterPath: { $ne: null, $ne: '' },
           popularity: { $gte: 15 },
-          $or: [
-            { releaseDate: { $gte: fourYearsAgo, $lte: twoMonthsFuture } },
-            { popularity: { $gte: 80 } }
-          ]
-        };
-
-        // Priority 1: Unposted high-popularity cinema movie
-        let item = await Movie.findOne({
-          ...movieFilter,
-          $or: [
-            { telegramPostedAt: null },
-            { telegramPostedAt: { $exists: false } }
+          $and: [
+            {
+              $or: [
+                { releaseDate: { $gte: fourYearsAgo, $lte: twoMonthsFuture } },
+                { popularity: { $gte: 80 } }
+              ]
+            },
+            {
+              $or: [
+                { telegramPostedAt: null },
+                { telegramPostedAt: { $exists: false } }
+              ]
+            }
           ]
         }).sort({ popularity: -1 });
 
-        // Priority 2: Recycle top cinema movies with oldest posted date
+        // Priority 2: Any unposted movie with a poster in the entire database (ordered by popularity)
         if (!item) {
-          item = await Movie.findOne(movieFilter).sort({ telegramPostedAt: 1, popularity: -1 });
+          item = await Movie.findOne({
+            posterPath: { $ne: null, $ne: '' },
+            $or: [
+              { telegramPostedAt: null },
+              { telegramPostedAt: { $exists: false } }
+            ]
+          }).sort({ popularity: -1 });
+        }
+
+        // Priority 3: All movies have been posted at least once, recycle oldest posted movie
+        if (!item) {
+          item = await Movie.findOne({
+            posterPath: { $ne: null, $ne: '' }
+          }).sort({ telegramPostedAt: 1, popularity: -1 });
         }
         return item;
       };
 
       // Search helper for Airing / Popular TV Shows
       const findTvCandidate = async () => {
-        const tvFilter = {
-          posterPath: { $ne: null, $ne: '' },
-          popularity: { $gte: 15 },
-          status: { $in: ['Returning Series', 'In Production', 'Ended'] }
-        };
-
-        // Priority 1: Unposted popular TV show
+        // Priority 1: Unposted TV show with poster (ordered by popularity)
         let item = await TvShow.findOne({
-          ...tvFilter,
+          posterPath: { $ne: null, $ne: '' },
           $or: [
             { telegramPostedAt: null },
             { telegramPostedAt: { $exists: false } }
           ]
         }).sort({ popularity: -1 });
 
-        // Priority 2: Recycle top TV shows with oldest posted date
+        // Priority 2: All TV shows have been posted, recycle oldest posted
         if (!item) {
-          item = await TvShow.findOne(tvFilter).sort({ telegramPostedAt: 1, popularity: -1 });
+          item = await TvShow.findOne({
+            posterPath: { $ne: null, $ne: '' }
+          }).sort({ telegramPostedAt: 1, popularity: -1 });
         }
         return item;
       };
@@ -1240,9 +1251,11 @@ class AutoSyncService {
       if (actualType === 'movie') {
         logger.info(`🎬 Auto-posting Cinema/Hit Movie to Telegram: "${selectedItem.title}" (Popularity: ${selectedItem.popularity}, ID: ${selectedItem._id})`);
         postResult = await telegramService.notifyNewMovie(selectedItem);
+        // Always mark telegramPostedAt to prevent stuck loops if a post fails or repeats
+        await Movie.updateOne({ _id: selectedItem._id }, { $set: { telegramPostedAt: new Date() } });
+        this.lastTelegramContentType = 'movie';
+
         if (postResult && postResult.success) {
-          await Movie.updateOne({ _id: selectedItem._id }, { $set: { telegramPostedAt: new Date() } });
-          this.lastTelegramContentType = 'movie';
           logger.info(`✅ Successfully posted Cinema Movie "${selectedItem.title}" to Telegram (messageId: ${postResult.messageId})`);
           return {
             success: true,
@@ -1256,9 +1269,11 @@ class AutoSyncService {
       } else {
         logger.info(`📺 Auto-posting Airing/Hit TV Show to Telegram: "${selectedItem.name}" (Popularity: ${selectedItem.popularity}, ID: ${selectedItem._id})`);
         postResult = await telegramService.notifyNewTVShow(selectedItem);
+        // Always mark telegramPostedAt to prevent stuck loops if a post fails or repeats
+        await TvShow.updateOne({ _id: selectedItem._id }, { $set: { telegramPostedAt: new Date() } });
+        this.lastTelegramContentType = 'tv';
+
         if (postResult && postResult.success) {
-          await TvShow.updateOne({ _id: selectedItem._id }, { $set: { telegramPostedAt: new Date() } });
-          this.lastTelegramContentType = 'tv';
           logger.info(`✅ Successfully posted TV Show "${selectedItem.name}" to Telegram (messageId: ${postResult.messageId})`);
           return {
             success: true,
